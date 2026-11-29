@@ -10,15 +10,13 @@ import 'servicos/tarefa_periodica.dart';
 
 /// `true` = API real da Defesa Civil; `false` = dados de exemplo (mock).
 ///
-/// Padrão: mock, até a integração da semana 4. Para rodar com a API real sem
-/// mudar o código:
+/// Padrão: API real (integração da semana 4). Para rodar com os dados de
+/// exemplo, por exemplo sem internet ou para ver todos os casos de tela:
 ///
 /// ```
-/// flutter run --dart-define=API_REAL=true
+/// flutter run --dart-define=API_REAL=false
 /// ```
-///
-/// Na integração, troque o `defaultValue` para `true`.
-const bool usarApiReal = bool.fromEnvironment('API_REAL', defaultValue: false);
+const bool usarApiReal = bool.fromEnvironment('API_REAL', defaultValue: true);
 
 /// Único ponto onde se escolhe a implementação do repositório.
 ///
@@ -29,9 +27,23 @@ EstacaoRepository criarRepositorio() {
   if (!usarApiReal) return EstacaoRepositoryMock();
   WidgetsFlutterBinding.ensureInitialized();
   unawaited(inicializarServicos());
-  return EstacaoRepositoryApi(aoFavoritar: () async {
-    await Notificacoes.pedirPermissao();
-  });
+  return EstacaoRepositoryApi(
+    aoFavoritar: () async {
+      await Notificacoes.pedirPermissao();
+    },
+  );
+}
+
+/// Envia uma notificação de teste (critério de aceite: "demonstrar o
+/// recebimento de uma notificação de teste"). Pede a permissão antes, se
+/// preciso. Devolve `false` se o usuário não permitir notificações.
+///
+/// Funciona também com o mock: não depende da API.
+Future<bool> enviarNotificacaoTeste() async {
+  await Notificacoes.inicializar();
+  if (!await Notificacoes.pedirPermissao()) return false;
+  await Notificacoes.enviarTeste();
+  return true;
 }
 
 /// Código da estação cuja notificação o usuário tocou (HM-07). O `main.dart`
