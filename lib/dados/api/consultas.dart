@@ -4,6 +4,19 @@
 // A API compara o texto campo por campo e recusa qualquer diferença com
 // QUERY_NOT_ALLOWED. NÃO edite à mão: o teste `consultas_test.dart` confere
 // que estes textos continuam iguais aos arquivos de docs/api.
+//
+// Como ler este arquivo:
+// - A API da Defesa Civil é GraphQL: em vez de vários endereços (um por
+//   recurso), há UM endereço só (/graphql) e o app manda, no corpo do POST,
+//   um texto dizendo quais campos quer receber. Esse texto é a "consulta".
+// - `r'''...'''` é uma string "crua" de várias linhas em Dart: o `r` faz
+//   o `$` e a `\` serem lidos como letras comuns, o que é essencial aqui,
+//   porque a consulta historic usa `$stationCode`, `$startDate` etc.
+// - consultaTagsData: retrato atual das ~130 estações (nível do rio, chuva,
+//   temperatura...). É usada pela lista, mapa, tela inicial e notificações.
+// - consultaHistoric: série histórica de UMA estação num período. Os valores
+//   variáveis ($stationCode, $startDate, $endDate, $interval) não são colados
+//   no texto: vão separados no campo `variables` (ver cliente_api.dart).
 
 /// Dados atuais de todas as estações. Sem variáveis.
 const String consultaTagsData = r'''
