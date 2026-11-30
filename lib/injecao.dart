@@ -19,8 +19,8 @@ import 'servicos/tarefa_periodica.dart'; // verificação das favoritas a cada 1
 
 /// `true` = API real da Defesa Civil; `false` = dados de exemplo (mock).
 ///
-/// Padrão: API real (versão final). Para rodar com os dados de exemplo sem
-/// mudar o código (útil para ver todos os casos de tela sem internet):
+/// Padrão: API real (integração da semana 4). Para rodar com os dados de
+/// exemplo, por exemplo sem internet ou para ver todos os casos de tela:
 ///
 /// ```
 /// flutter run --dart-define=API_REAL=false
@@ -52,9 +52,26 @@ EstacaoRepository criarRepositorio() {
   // Cria o repositório real. O `aoFavoritar` é chamado toda vez que o usuário
   // marca uma favorita: é nesse momento que pedimos a permissão de
   // notificação, porque o usuário entende o motivo do pedido.
-  return EstacaoRepositoryApi(aoFavoritar: () async {
-    await Notificacoes.pedirPermissao();
-  });
+  return EstacaoRepositoryApi(
+    aoFavoritar: () async {
+      await Notificacoes.pedirPermissao();
+    },
+  );
+}
+
+/// Envia uma notificação de teste (critério de aceite: "demonstrar o
+/// recebimento de uma notificação de teste"). Pede a permissão antes, se
+/// preciso. Devolve `false` se o usuário não permitir notificações.
+///
+/// Funciona também com o mock: não depende da API.
+///
+/// É chamada pelo botão "Enviar notificação de teste" da tela Sobre.
+Future<bool> enviarNotificacaoTeste() async {
+  await Notificacoes.inicializar(); // prepara o plugin e o canal
+  // Sem permissão não adianta tentar: avisa a tela devolvendo false.
+  if (!await Notificacoes.pedirPermissao()) return false;
+  await Notificacoes.enviarTeste(); // mostra a notificação na hora
+  return true;
 }
 
 /// Código da estação cuja notificação o usuário tocou (HM-07). O `main.dart`
