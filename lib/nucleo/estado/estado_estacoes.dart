@@ -92,9 +92,24 @@ class EstadoEstacoes extends ChangeNotifier {
     }
   }
 
-  Future<void> alternarFavorito(String codigo) async {
+  /// Marca ou desmarca uma favorita. A estrela muda na hora e a gravação
+  /// vem em seguida: ela pode demorar (o repositório real também espera a
+  /// resposta ao pedido de permissão de notificação). Se a gravação falhar,
+  /// desfaz a mudança e devolve `false` para a tela avisar o usuário.
+  Future<bool> alternarFavorito(String codigo) async {
     final favorita = !ehFavorita(codigo);
-    await repositorio.definirFavorito(codigo, favorito: favorita);
+    _aplicarFavorito(codigo, favorita);
+    try {
+      await repositorio.definirFavorito(codigo, favorito: favorita);
+      return true;
+    } catch (e) {
+      debugPrint('EstadoEstacoes: não foi possível gravar a favorita $codigo ($e)');
+      _aplicarFavorito(codigo, !favorita);
+      return false;
+    }
+  }
+
+  void _aplicarFavorito(String codigo, bool favorita) {
     if (favorita) {
       _favoritos.add(codigo);
     } else {

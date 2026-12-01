@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../componentes/botao_favorito.dart';
 import '../../componentes/largura_leitura.dart';
 import '../../componentes/mensagem_falha.dart';
 import '../../componentes/selo_nivel.dart';
@@ -68,18 +69,11 @@ class _TelaDetalheState extends State<TelaDetalhe> {
   Widget build(BuildContext context) {
     final estado = EstadoEstacoes.de(context);
     final daLista = estado.estacao(widget.codigo);
-    final favorita = estado.ehFavorita(widget.codigo);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(daLista?.nome ?? widget.codigo),
-        actions: [
-          IconButton(
-            tooltip: favorita ? 'Remover dos favoritos' : 'Adicionar aos favoritos',
-            icon: Icon(favorita ? Icons.star : Icons.star_border),
-            onPressed: () => estado.alternarFavorito(widget.codigo),
-          ),
-        ],
+        actions: [BotaoFavorito(codigo: widget.codigo)],
       ),
       body: LarguraLeitura(
         child: FutureBuilder<Estacao>(

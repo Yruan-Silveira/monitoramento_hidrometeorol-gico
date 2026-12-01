@@ -97,3 +97,14 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# A partir da 2.5.0 o shared_preferences_android usa JNI com um registro
+# compartilhado entre os motores Flutter do processo. Quando a tarefa em
+# segundo plano das notificações (WorkManager, outro motor) termina, o
+# registro do app às vezes some e todo salvamento falha com
+# "SharedPreferencesApi has not been registered" (visto no emulador ao
+# favoritar). A 2.4.28, última antes do JNI, usa canais por motor e não
+# tem esse problema.
+# Rever ao atualizar o plugin.
+dependency_overrides:
+  shared_preferences_android: 2.4.28

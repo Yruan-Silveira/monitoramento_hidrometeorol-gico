@@ -6,6 +6,7 @@ import '../nucleo/estado/estado_estacoes.dart';
 import '../nucleo/formatacao.dart';
 import '../nucleo/tema/cores.dart';
 import '../telas/detalhe/tela_detalhe.dart';
+import 'botao_favorito.dart';
 import 'situacao_dado.dart';
 
 /// Linha de estação usada na tela inicial e na lista: nível (cor, ícone e
@@ -18,8 +19,8 @@ class ItemEstacao extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final estado = EstadoEstacoes.de(context);
-    final favorita = estado.ehFavorita(estacao.codigo);
+    // Depende do estado para redesenhar a linha quando a favorita muda.
+    EstadoEstacoes.de(context);
     final nivel = estacao.alerta;
     final medicao = estacao.medicao;
     final tema = Theme.of(context);
@@ -51,12 +52,7 @@ class ItemEstacao extends StatelessWidget {
         ],
       ),
       isThreeLine: true,
-      trailing: IconButton(
-        tooltip: favorita ? 'Remover dos favoritos' : 'Adicionar aos favoritos',
-        icon: Icon(favorita ? Icons.star : Icons.star_border),
-        color: favorita ? CoresApp.atencao : null,
-        onPressed: () => estado.alternarFavorito(estacao.codigo),
-      ),
+      trailing: BotaoFavorito(codigo: estacao.codigo),
     );
   }
 }
