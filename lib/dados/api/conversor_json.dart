@@ -5,16 +5,26 @@ import '../../dominio/modelos/serie_historica.dart';
 import '../../dominio/repositorios/estacao_repository.dart';
 import 'datas_api.dart';
 
-/// Converte o JSON da API nos modelos de `dominio/`.
+/// Converte o JSON da API nos modelos do app (Estacao, Medicao,
+/// SerieHistorica).
 ///
-/// Todo campo é lido por nome e tolera ausência: qualquer `value` pode ser
-/// `null`, o objeto inteiro pode ser `null`, números vêm ora inteiros ora
-/// decimais e booleanos às vezes vêm como texto. Ver docs/api.md, "Casos
-/// reais que o app precisa aguentar".
+/// Responsável por:
+/// - ler a lista de estações da tags_data;
+/// - ler a série histórica da historic;
+/// - aguentar os dados "sujos" que a API manda sem quebrar o app.
+///
+/// A API real tem muito valor null, número que às vezes vem como texto
+/// ("12,5"), booleano como "true" em texto, coordenada (0, 0) quando não tem
+/// localização etc. (ver docs/api.md). A regra que segui: o que não der pra
+/// ler vira null e a tela mostra "—". Só lanço erro se faltar a lista de
+/// estações inteira.
+///
+/// Só tem métodos estáticos, então ninguém cria um ConversorJson, é só
+/// chamar `ConversorJson.estacoes(json)`.
 abstract final class ConversorJson {
   /// Estações de `data.tags_data.qualle_meteorologia`.
   ///
-  /// Itens sem `codigo` ou com `show` falso são ignorados. Lança
+  /// Ignora itens sem `codigo` ou com `show` falso. Lança
   /// [TipoFalha.respostaInvalida] se a lista não existir.
   static List<Estacao> estacoes(Map<String, dynamic> json) {
     final lista = _em(json, const ['data', 'tags_data', 'qualle_meteorologia']);
@@ -23,18 +33,18 @@ abstract final class ConversorJson {
     }
     final estacoes = <Estacao>[];
     for (final item in lista) {
-      if (item is! Map) continue;
+      if (item is! Map) continue; // item estranho, pula em vez de quebrar a lista toda
       final estacao = _estacao(item);
       if (estacao != null) estacoes.add(estacao);
     }
     return estacoes;
   }
 
-  /// `proximaAtualizacaoEm` (UTC), ou `null`.
+  /// Horário em que a API promete ter dado novo (`proximaAtualizacaoEm`).
   static DateTime? proximaAtualizacao(Map<String, dynamic> json) =>
       lerHorarioApi(_em(json, const ['data', 'tags_data', 'proximaAtualizacaoEm']));
 
-  /// Série de `data.historic.items`, em ordem cronológica.
+  /// Série de `data.historic.items`, ordenada do mais antigo pro mais novo.
   static SerieHistorica serie(
     Map<String, dynamic> json, {
     required String codigo,
@@ -48,11 +58,12 @@ abstract final class ConversorJson {
     }
     final itens = historic['items'];
     final pontos = <PontoSerie>[];
+    // items null = período sem dado, aí a série só fica vazia
     if (itens is List) {
       for (final item in itens) {
         if (item is! Map) continue;
         final horario = lerHorarioApi(item['ts']);
-        if (horario == null) continue;
+        if (horario == null) continue; // sem horário não dá pra usar no gráfico
         pontos.add(PontoSerie(
           horario: horario,
           nivelRio: _numero(item['rio_nivel']),
@@ -83,6 +94,7 @@ abstract final class ConversorJson {
 
   // ------------------------------------------------------------------ estação
 
+  /// Converte um item da lista em [Estacao]. Devolve null se for pra ignorar.
   static Estacao? _estacao(Map item) {
     final codigo = _texto(item['codigo']);
     if (codigo == null) return null;
@@ -99,7 +111,7 @@ abstract final class ConversorJson {
 
     return Estacao(
       codigo: codigo,
-      nome: _texto(_em(item, const ['name', 'general'])) ?? codigo,
+      nome: _texto(_em(item, const ['name', 'general'])) ?? codigo, // sem nome, usa o código
       latitude: latitude,
       longitude: longitude,
       altitude: _numero(_em(posicao, const ['altitude'])),
@@ -113,12 +125,15 @@ abstract final class ConversorJson {
     );
   }
 
+  /// Lê a medição atual (rio, chuva e clima) de uma estação.
   static Medicao _medicao(Map item) {
     final dados = item['data'];
     final rio = _em(dados, const ['rio']);
     final acumulado = _em(dados, const ['chuva', 'acumulado']);
 
+    // ativo = a estação tem cota de inundação cadastrada
     final temLimiar = _booleano(_em(rio, const ['rio_alarmes', 'inundacao', 'ativo', 'value'])) ?? false;
+    // status: 0 normal, 1 atenção, 2 alerta, 3 inundação
     final status = _numero(_em(rio, const ['rio_alarmes', 'inundacao', 'status', 'value']));
 
     return Medicao(
@@ -128,6 +143,8 @@ abstract final class ConversorJson {
       temLimiarRio: temLimiar,
       // sem limiar cadastrado o status vem 0, mas não quer dizer "normal"
       alertaRio: temLimiar ? NivelAlerta.doStatusRio(status?.toInt()) : null,
+      // min005 = 5 min, h001 = 1 h ... h168 = 7 dias.
+      // A de 72 h não vem da API, é calculada no repositório.
       chuva: ChuvaAcumulada(
         mm5min: _valor(acumulado, 'min005'),
         mm1h: _valor(acumulado, 'h001'),
@@ -149,8 +166,8 @@ abstract final class ConversorJson {
     );
   }
 
-  /// Nível do rio e chuva = hidrometeorológica; só rio = fluviométrica;
-  /// só meteorologia = meteorológica. Sem a informação, hidrometeorológica.
+  /// Rio e chuva = hidrometeorológica; só rio = fluviométrica; só clima =
+  /// meteorológica. Se a API não informar, considero hidrometeorológica.
   static TipoEstacao _tipo(Object? relacao) {
     final rio = _booleano(_em(relacao, const ['tem_nivel_do_rio']));
     final chuva = _booleano(_em(relacao, const ['tem_chuva_acumulada']));
@@ -162,7 +179,9 @@ abstract final class ConversorJson {
 
   // ------------------------------------------------------------- utilitários
 
-  /// Desce por [caminho] em mapas aninhados; `null` se algo faltar.
+  /// Desce no JSON seguindo o caminho. Ex.: `_em(json, ['data', 'rio'])` é o
+  /// mesmo que `json['data']['rio']`, só que devolve null em vez de dar erro
+  /// se algum nível não existir.
   static Object? _em(Object? raiz, List<String> caminho) {
     var atual = raiz;
     for (final chave in caminho) {
@@ -172,14 +191,18 @@ abstract final class ConversorJson {
     return atual;
   }
 
+  /// Atalho pro formato `grupo.campo.value` que a API usa bastante.
   static double? _valor(Object? grupo, String campo) => _numero(_em(grupo, [campo, 'value']));
 
+  /// Aceita número ou texto ("12,5"). NaN, infinito e texto inválido viram null.
   static double? _numero(Object? valor) {
     if (valor is num) return valor.isFinite ? valor.toDouble() : null;
     if (valor is String) return double.tryParse(valor.trim().replaceAll(',', '.'));
     return null;
   }
 
+  /// Aceita true/false, 1/0 e texto ("true", "sim", "não"...). Null se não
+  /// der pra saber.
   static bool? _booleano(Object? valor) {
     if (valor is bool) return valor;
     if (valor is num) return valor != 0;
@@ -194,7 +217,8 @@ abstract final class ConversorJson {
     return null;
   }
 
-  /// Texto sem espaços nas pontas (inclusive espaço não separável).
+  /// Tira os espaços das pontas (inclusive o espaço não separável que
+  /// aparece em alguns nomes). Texto vazio vira null.
   static String? _texto(Object? valor) {
     if (valor == null) return null;
     final texto = valor.toString().replaceAll(' ', ' ').trim();

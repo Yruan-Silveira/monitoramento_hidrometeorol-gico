@@ -1,3 +1,9 @@
+// Aqui é onde o app escolhe de onde vêm os dados.
+//
+// As telas não criam o repositório: o main.dart chama criarRepositorio() e
+// passa o resultado pro app. Assim, pra trocar entre os dados de exemplo
+// (mock) e a API real, só esse arquivo muda e nenhuma tela precisa saber.
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -16,16 +22,21 @@ import 'servicos/tarefa_periodica.dart';
 /// ```
 /// flutter run --dart-define=API_REAL=false
 /// ```
+///
+/// O valor é lido na compilação (`bool.fromEnvironment`), então fica fixo
+/// dentro do APK.
 const bool usarApiReal = bool.fromEnvironment('API_REAL', defaultValue: true);
 
-/// Único ponto onde se escolhe a implementação do repositório.
+/// Cria o repositório que o app vai usar.
 ///
-/// Com a API real, também liga as notificações e a verificação periódica das
-/// favoritas (HM-07); a permissão de notificação é pedida quando o usuário
-/// marca uma favorita. As telas não sabem qual implementação estão usando.
+/// Com a API real também liga as notificações e a verificação periódica das
+/// favoritas (HM-07). A permissão de notificação só é pedida quando o usuário
+/// marca uma favorita, que é quando faz sentido pra ele.
 EstacaoRepository criarRepositorio() {
   if (!usarApiReal) return EstacaoRepositoryMock();
+  // os plugins precisam disso antes do runApp
   WidgetsFlutterBinding.ensureInitialized();
+  // não espera terminar: o app abre e os serviços sobem em paralelo
   unawaited(inicializarServicos());
   return EstacaoRepositoryApi(
     aoFavoritar: () async {
@@ -38,7 +49,8 @@ EstacaoRepository criarRepositorio() {
 /// recebimento de uma notificação de teste"). Pede a permissão antes, se
 /// preciso. Devolve `false` se o usuário não permitir notificações.
 ///
-/// Funciona também com o mock: não depende da API.
+/// Funciona também com o mock: não depende da API. É chamada pelo botão da
+/// tela Sobre.
 Future<bool> enviarNotificacaoTeste() async {
   await Notificacoes.inicializar();
   if (!await Notificacoes.pedirPermissao()) return false;

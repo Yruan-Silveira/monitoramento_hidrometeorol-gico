@@ -5,27 +5,35 @@ import '../dominio/modelos/estacao.dart';
 import '../dominio/modelos/nivel_alerta.dart';
 import '../dominio/repositorios/estacao_repository.dart';
 
-/// Uma favorita cujo nível subiu desde a última verificação (HM-07).
+/// Um aviso de que o nível de uma favorita subiu.
+///
+/// Responsável só por levar os dados da notificação (estação, nível
+/// anterior e nível atual) do [detectarSubidas] até quem mostra a
+/// notificação.
 class AvisoSubida {
   const AvisoSubida({required this.estacao, required this.anterior, required this.atual});
 
   final Estacao estacao;
 
-  /// Nível na verificação anterior; `null` = primeira vez ou estava sem dado.
+  /// Nível na verificação anterior. Null = primeira vez ou estava sem dado.
   final NivelAlerta? anterior;
+
+  /// Nível agora (sempre atenção ou acima, senão não teria aviso).
   final NivelAlerta atual;
 }
 
-/// Compara os níveis atuais das favoritas com os da última verificação.
+/// Compara o nível atual das favoritas com o da última verificação e diz
+/// quais subiram.
 ///
 /// Regras:
-/// - só avisa a partir de [NivelAlerta.atencao] e só quando o nível SOBE;
+/// - só avisa a partir de [NivelAlerta.atencao], e só quando o nível SOBE;
 /// - estação com dado atrasado, sem leitura ou em manutenção é ignorada (não
-///   avisa e não mexe no nível guardado), para não avisar com dado velho;
-/// - favorita vista pela primeira vez conta como se estivesse "normal": se já
-///   estiver em atenção ou acima, avisa uma vez.
+///   avisa e mantém o nível que estava salvo), pra não avisar com dado velho;
+/// - favorita nova conta como se estivesse "normal", então se ela já estiver
+///   em atenção ou acima, avisa uma vez.
 ///
-/// Devolve os avisos e os níveis que devem ser guardados para a próxima vez.
+/// Deixei fora da classe e sem acessar rede nem disco pra conseguir testar
+/// todas as regras fácil. Devolve os avisos e os níveis que devem ser salvos.
 ({List<AvisoSubida> avisos, Map<String, NivelAlerta?> niveis}) detectarSubidas({
   required Map<String, NivelAlerta?> anteriores,
   required Iterable<Estacao> favoritas,
@@ -39,21 +47,31 @@ class AvisoSubida {
       if (anteriores.containsKey(codigo)) niveis[codigo] = anteriores[codigo];
       continue;
     }
-    final atual = estacao.alerta;
+    final atual = estacao.alerta; // o mais grave entre rio e chuva
     final anterior = anteriores[codigo];
     final base = (anterior ?? NivelAlerta.normal).index;
     if (atual != null && atual.index >= NivelAlerta.atencao.index && atual.index > base) {
       avisos.add(AvisoSubida(estacao: estacao, anterior: anterior, atual: atual));
     }
+    // salvo mesmo se desceu: assim, se descer e subir de novo, avisa de novo
     niveis[codigo] = atual;
   }
   return (avisos: avisos, niveis: niveis);
 }
 
-/// Busca os dados das favoritas, detecta subidas de nível e dispara as
-/// notificações. Roda na tarefa periódica (a cada 15 min) e também pode ser
-/// chamado com o app aberto.
+/// Faz a verificação completa das favoritas (HM-07). É o que a tarefa em
+/// segundo plano roda a cada 15 min.
+///
+/// Responsável por:
+/// - buscar as favoritas e os dados atuais delas (com a chuva de 72 h);
+/// - comparar com os níveis da última verificação ([detectarSubidas]);
+/// - salvar os níveis novos;
+/// - mandar notificar as que subiram.
+///
+/// Não notifica se a API falhou e só tiver cache, porque seria dado velho.
 class VerificadorAlertas {
+  /// `notificar` no app é o Notificacoes.avisarSubida. Nos testes passo uma
+  /// função que só guarda os avisos numa lista.
   VerificadorAlertas({
     required this.repositorio,
     required this.notificar,
@@ -67,13 +85,12 @@ class VerificadorAlertas {
   final NiveisNotificados _niveis;
   final DateTime Function() _agora;
 
-  /// Faz uma verificação e devolve quantas notificações foram enviadas.
-  ///
-  /// Lança [FalhaRepositorio] se a API falhar. Se só houver cache, não
-  /// notifica (dado velho).
+  /// Faz uma verificação e devolve quantas notificações mandou.
+  /// Lança [FalhaRepositorio] se a API falhar.
   Future<int> verificar() async {
     final favoritos = await repositorio.listarFavoritos();
     if (favoritos.isEmpty) {
+      // sem favoritas limpa os níveis salvos, se favoritar de novo começa do zero
       await _niveis.salvar({});
       return 0;
     }
@@ -91,6 +108,7 @@ class VerificadorAlertas {
         // buscarEstacao acrescenta a chuva de 72 h, que entra na classificação
         favoritas.add(await repositorio.buscarEstacao(estacao.codigo));
       } on FalhaRepositorio {
+        // sem as 72 h ainda dá pra classificar por 24 h e 48 h
         favoritas.add(estacao);
       }
     }
@@ -100,6 +118,8 @@ class VerificadorAlertas {
       favoritas: favoritas,
       agora: _agora(),
     );
+    // salvo antes de notificar: se a notificação falhar, não fica repetindo
+    // o mesmo aviso a cada 15 min
     await _niveis.salvar(resultado.niveis);
     for (final aviso in resultado.avisos) {
       await notificar(aviso);

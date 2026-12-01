@@ -1,4 +1,4 @@
-import 'dart:async';
+  import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,18 +9,29 @@ import '../../dominio/repositorios/estacao_repository.dart';
 import 'consultas.dart';
 import 'datas_api.dart';
 
-/// Faz as duas consultas da API e transforma qualquer problema em
-/// [FalhaRepositorio] (HM-09). Não conhece cache nem modelos: devolve o JSON
-/// já decodificado e validado.
+/// Cliente HTTP da API da Defesa Civil. É a única classe do app que acessa a
+/// internet.
 ///
-/// Erros tratados (ver docs/api.md, seção "Erros"):
+/// Responsável por:
+/// - enviar as duas consultas GraphQL (tags_data e historic) por POST;
+/// - controlar o tempo limite de cada uma;
+/// - validar a resposta e devolver o JSON já decodificado;
+/// - transformar qualquer erro em [FalhaRepositorio], pra tela só ter que
+///   tratar um tipo de erro.
+///
+/// Não guarda cache e não conhece os modelos (Estacao, Medicao...). Isso fica
+/// com o EstacaoRepositoryApi e o ConversorJson.
+///
+/// Erros tratados (detalhes em docs/api.md):
 /// - sem internet → [TipoFalha.semConexao]
-/// - demora além do limite → [TipoFalha.tempoEsgotado]
-/// - `errors` no corpo, mesmo com HTTP 200 → tipo conforme `extensions.code`
+/// - demorou demais → [TipoFalha.tempoEsgotado]
+/// - `errors` no corpo, mesmo com HTTP 200 → depende do `extensions.code`
 /// - 5xx, página HTML, 4xx → [TipoFalha.servicoIndisponivel]
 /// - mais de 120 requisições/min → [TipoFalha.limiteExcedido]
-/// - corpo que não é JSON ou sem `data` → [TipoFalha.respostaInvalida]
+/// - corpo vazio, que não é JSON ou sem `data` → [TipoFalha.respostaInvalida]
 class ClienteApi {
+  /// Nos testes eu passo um `cliente` falso (MockClient) pra simular a API.
+  /// No app fica tudo no padrão.
   ClienteApi({
     http.Client? cliente,
     Uri? endereco,
@@ -35,17 +46,18 @@ class ClienteApi {
   final http.Client _cliente;
   final Uri endereco;
 
-  /// Limite da tags_data (cerca de 320 KB).
+  /// Tempo limite da tags_data (a resposta tem uns 320 KB).
   final Duration tempoLimite;
 
-  /// Limite da historic, que demora mais em períodos longos.
+  /// Tempo limite da historic. É maior porque períodos longos demoram mais.
   final Duration tempoLimiteSerie;
 
-  /// Dados atuais de todas as estações.
+  /// Busca os dados atuais de todas as estações.
   Future<Map<String, dynamic>> buscarTagsData() =>
       _consultar({'query': consultaTagsData}, tempoLimite);
 
-  /// Série de uma estação. As datas vão em horário de Brasília.
+  /// Busca o histórico de uma estação. As datas são convertidas pra horário
+  /// de Brasília antes de ir.
   Future<Map<String, dynamic>> buscarHistorico(
     String codigo, {
     required DateTime inicio,
@@ -54,6 +66,8 @@ class ClienteApi {
   }) =>
       _consultar({
         'query': consultaHistoric,
+        // os valores vão separados da consulta, porque o texto da consulta
+        // não pode mudar
         'variables': {
           'stationCode': codigo,
           'startDate': formatarParaApi(inicio),
@@ -64,6 +78,7 @@ class ClienteApi {
 
   void fechar() => _cliente.close();
 
+  /// Faz o POST e converte os erros de rede em [FalhaRepositorio].
   Future<Map<String, dynamic>> _consultar(Map<String, Object> corpo, Duration limite) async {
     final http.Response resposta;
     try {
@@ -80,8 +95,10 @@ class ClienteApi {
     } on TimeoutException {
       throw FalhaRepositorio(TipoFalha.tempoEsgotado, 'sem resposta em ${limite.inSeconds} s');
     } on SocketException catch (e) {
+      // sem conexão (modo avião, sem wifi/dados...)
       throw FalhaRepositorio(TipoFalha.semConexao, e.message);
     } on TlsException catch (e) {
+      // problema no certificado HTTPS do servidor
       throw FalhaRepositorio(TipoFalha.servicoIndisponivel, 'TLS: ${e.message}');
     } on http.ClientException catch (e) {
       // o IOClient embrulha SocketException ("Failed host lookup") em ClientException
@@ -90,7 +107,12 @@ class ClienteApi {
     return interpretarResposta(resposta.statusCode, resposta.bodyBytes);
   }
 
-  /// Valida a resposta e devolve o JSON. Separado para facilitar os testes.
+  /// Valida a resposta e devolve o JSON. Deixei separado e estático pra
+  /// conseguir testar sem precisar de rede.
+  ///
+  /// A ordem das verificações importa: primeiro o limite de requisições,
+  /// depois os `errors` do GraphQL (que podem vir com HTTP 200), depois o
+  /// status HTTP e por último se o corpo é um JSON com `data`.
   static Map<String, dynamic> interpretarResposta(int status, List<int> bytes) {
     final texto = decodificar(bytes);
 
@@ -98,6 +120,7 @@ class ClienteApi {
       throw const FalhaRepositorio(TipoFalha.limiteExcedido, 'mais de 120 requisições por minuto');
     }
 
+    // se não for JSON (ex.: página HTML de erro), fica null
     Object? json;
     try {
       json = texto.trim().isEmpty ? null : jsonDecode(texto);
@@ -105,6 +128,7 @@ class ClienteApi {
       json = null;
     }
 
+    // GraphQL pode responder 200 com a lista "errors" no corpo
     if (json is Map<String, dynamic>) {
       final erros = json['errors'];
       if (erros is List && erros.isNotEmpty) throw _falhaDoErro(erros.first, status);
@@ -125,6 +149,8 @@ class ClienteApi {
     return json;
   }
 
+  /// Converte um item de `errors` do GraphQL no [TipoFalha] certo, olhando
+  /// o `extensions.code`.
   static FalhaRepositorio _falhaDoErro(Object? erro, int status) {
     String? codigo;
     String? mensagem;
@@ -133,20 +159,22 @@ class ClienteApi {
       final extensoes = erro['extensions'];
       if (extensoes is Map) codigo = extensoes['code']?.toString();
     }
+    // esse texto é só pro log, a tela escolhe a mensagem pelo tipo
     final detalhe = '${codigo ?? 'HTTP $status'}: ${mensagem ?? 'sem mensagem'}';
     final tipo = switch (codigo) {
       'NOT_FOUND' => TipoFalha.naoEncontrado,
       'BAD_REQUEST' || 'BAD_USER_INPUT' => TipoFalha.periodoInvalido,
       'TOO_MANY_REQUESTS' || 'THROTTLED' => TipoFalha.limiteExcedido,
       _ when (mensagem ?? '').contains('Too Many Requests') => TipoFalha.limiteExcedido,
-      // QUERY_NOT_ALLOWED e demais: problema do lado da API ou da consulta
+      // QUERY_NOT_ALLOWED e o resto: problema do lado da API ou da consulta
       _ => TipoFalha.servicoIndisponivel,
     };
     return FalhaRepositorio(tipo, detalhe);
   }
 
   /// A API responde em UTF-8, mas algumas mensagens de erro chegam em
-  /// ISO-8859-1. Tenta UTF-8 e, se não for válido, cai para Latin-1.
+  /// Latin-1 (ISO-8859-1). Tento UTF-8 primeiro e, se der erro, uso Latin-1,
+  /// senão os acentos quebravam.
   static String decodificar(List<int> bytes) {
     try {
       return utf8.decode(bytes);

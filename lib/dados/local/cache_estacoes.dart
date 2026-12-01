@@ -3,25 +3,42 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-/// Última resposta da tags_data guardada no aparelho, para o app abrir e
-/// mostrar dados sem internet (HM-09).
+/// Uma resposta da tags_data que foi salva no celular, junto com o horário
+/// em que ela veio da API.
+///
+/// Responsável só por carregar esses dois dados juntos entre o
+/// [CacheEstacoes] e o repositório.
 class RespostaGuardada {
   const RespostaGuardada(this.json, this.obtidoEm);
 
+  /// A resposta da API inteira, do jeito que veio.
   final Map<String, dynamic> json;
 
   /// Quando a resposta veio da API.
   final DateTime obtidoEm;
 }
 
-/// Guarda a resposta inteira num arquivo da área privada do app.
+/// Cache da última resposta boa da API, salvo num arquivo do celular.
 ///
-/// A escrita é atômica (arquivo temporário + renomear): se o app morrer no
-/// meio, o cache anterior continua válido.
+/// Responsável por:
+/// - salvar a resposta da tags_data num arquivo da pasta privada do app;
+/// - ler esse arquivo de volta (pro app abrir sem internet, HM-09);
+/// - descartar o arquivo se estiver corrompido ou numa versão antiga.
+///
+/// Formato do arquivo:
+/// `{"versao": 1, "obtidoEm": "2026-11-10T23:35:00Z", "resposta": {...}}`
+///
+/// Na hora de salvar escrevo primeiro num arquivo .tmp e depois renomeio por
+/// cima do original. Assim, se o app for fechado no meio da escrita, o cache
+/// anterior continua inteiro.
 class CacheEstacoes {
+  /// A pasta é opcional pra eu conseguir usar uma pasta temporária nos testes.
   CacheEstacoes({Future<Directory> Function()? pasta}) : _pasta = pasta ?? getApplicationSupportDirectory;
 
   static const String nomeArquivo = 'cache_tags_data.json';
+
+  /// Se um dia o formato do arquivo mudar, é só aumentar esse número que os
+  /// arquivos antigos são descartados em vez de lidos errado.
   static const int _versao = 1;
 
   final Future<Directory> Function() _pasta;
@@ -40,8 +57,8 @@ class CacheEstacoes {
     await temporario.rename(arquivo.path);
   }
 
-  /// A resposta guardada, ou `null` se não houver ou estiver corrompida
-  /// (nesse caso o arquivo é apagado).
+  /// Devolve a resposta salva, ou null se não tiver nenhuma ou se o arquivo
+  /// estiver estragado (nesse caso ele é apagado).
   Future<RespostaGuardada?> ler() async {
     final arquivo = await _arquivo();
     if (!await arquivo.exists()) return null;

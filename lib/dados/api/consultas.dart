@@ -1,11 +1,17 @@
-// Textos das duas consultas que a API aceita, copiados sem edição de
-// docs/api/tags_data.graphql e docs/api/historic.graphql.
+// Consultas GraphQL usadas pelo app.
 //
-// A API compara o texto campo por campo e recusa qualquer diferença com
-// QUERY_NOT_ALLOWED. NÃO edite à mão: o teste `consultas_test.dart` confere
-// que estes textos continuam iguais aos arquivos de docs/api.
+// A API da Defesa Civil só aceita essas duas consultas exatamente como estão
+// (se mudar qualquer campo ela devolve QUERY_NOT_ALLOWED). Por isso copiei o
+// texto direto de docs/api/*.graphql e não mexo aqui na mão. O teste
+// consultas_test.dart verifica se continuam iguais aos arquivos da pasta docs.
+//
+// Usei string crua (r'''...''') pra o Dart não tentar interpretar os $ da
+// consulta historic ($stationCode, $startDate...). Os valores dessas variáveis
+// vão separados no campo "variables" do POST, ver cliente_api.dart.
 
-/// Dados atuais de todas as estações. Sem variáveis.
+/// Dados atuais de todas as estações (nível, chuva, clima). Não tem variáveis.
+/// É a consulta usada pela lista, mapa, tela inicial e pela verificação das
+/// favoritas.
 const String consultaTagsData = r'''
 query Tags_data {
   tags_data(clients: ["casa-militar-defesa-civil-rs"]) {
@@ -276,7 +282,8 @@ query Tags_data {
 }
 ''';
 
-/// Série histórica de uma estação. Valores vão em `variables`.
+/// Histórico de uma estação num período. Código, datas e intervalo vão em
+/// `variables`.
 const String consultaHistoric = r'''
 query Historic($stationCode: String!, $startDate: String!, $endDate: String!, $interval: QueryInterval) {
   historic(
