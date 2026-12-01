@@ -1,32 +1,26 @@
-// =============================================================================
-// NOTIFICAÇÕES LOCAIS (Pessoa A)
-//
-// "Local" = a notificação é criada pelo próprio app no celular, sem servidor
-// de push. Quem decide QUANDO notificar é a verificacao_alertas.dart; este
-// arquivo só sabe COMO mostrar a notificação e o que fazer quando o usuário
-// toca nela (abrir o detalhe da estação).
-// =============================================================================
-
-import 'package:flutter/foundation.dart'; // ValueNotifier
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../dominio/modelos/nivel_alerta.dart';
-import 'verificacao_alertas.dart'; // AvisoSubida
+import 'verificacao_alertas.dart';
 
-/// Notificações locais do app (HM-07).
+/// Notificações locais do app (HM-07). Local = criada no próprio celular,
+/// sem servidor de push.
 ///
-/// Para a tela de detalhe abrir quando o usuário toca numa notificação, as
-/// telas escutam [estacaoTocada] (o valor é o código da estação).
+/// Responsável por:
+/// - inicializar o plugin e criar o canal de notificação do Android;
+/// - pedir a permissão de notificação (Android 13+);
+/// - montar e mostrar a notificação quando uma favorita sobe de nível;
+/// - avisar o app quando o usuário toca numa notificação, pra abrir o
+///   detalhe da estação (pelo [estacaoTocada]).
 ///
-/// Tudo aqui é `static`: existe um único "gerenciador de notificações" no
-/// app inteiro, usado como `Notificacoes.inicializar()`, etc.
+/// Quem decide QUANDO notificar é o VerificadorAlertas; aqui é só o COMO.
+/// Tudo é static porque só existe um gerenciador de notificações no app.
 abstract final class Notificacoes {
-  /// O plugin que conversa com o sistema de notificações do Android.
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
 
-  /// No Android 8+ toda notificação pertence a um "canal". O usuário vê o
-  /// nome e a descrição do canal em Configurações > Apps > Olho no Rio >
-  /// Notificações, e pode desligar só este canal.
+  /// No Android 8+ toda notificação pertence a um canal. O usuário vê esse
+  /// nome nas configurações do app e pode desligar só esse canal.
   static const String canalId = 'alertas_estacoes';
   static const String _canalNome = 'Alertas das estações favoritas';
   static const String _canalDescricao =
@@ -35,43 +29,37 @@ abstract final class Notificacoes {
   /// Ícone pequeno em android/app/src/main/res/drawable/ic_notificacao.xml.
   static const String _icone = 'ic_notificacao';
 
-  /// Código da estação da notificação tocada pelo usuário.
-  /// O main.dart escuta esta "caixinha" e abre a tela de detalhe.
+  /// Código da estação da notificação que o usuário tocou. O main.dart
+  /// escuta essa variável e abre o detalhe.
   static final ValueNotifier<String?> estacaoTocada = ValueNotifier(null);
 
-  /// Evita inicializar o plugin duas vezes.
   static bool _iniciado = false;
 
-  /// Atalho para a parte do plugin específica do Android (permissões, canais).
-  /// `null` quando não estamos no Android.
   static AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
 
-  /// Prepara o plugin e cria o canal. Chamar uma vez ao abrir o app (e na
-  /// tarefa em segundo plano, que roda em outro isolate).
+  /// Prepara o plugin e cria o canal. Chamo ao abrir o app e também na
+  /// tarefa em segundo plano, que roda em outro isolate.
   static Future<void> inicializar() async {
     if (_iniciado) return;
     await _plugin.initialize(
       settings: const InitializationSettings(android: AndroidInitializationSettings(_icone)),
-      // Chamado quando o usuário toca numa notificação COM O APP ABERTO
-      // (ou em segundo plano). O `payload` é o código da estação.
+      // toque na notificação com o app aberto ou em segundo plano
       onDidReceiveNotificationResponse: (resposta) {
         final codigo = resposta.payload;
         if (codigo != null && codigo.isNotEmpty) estacaoTocada.value = codigo;
       },
     );
-    // Cria o canal (se já existir, o Android só ignora).
     await _android?.createNotificationChannel(const AndroidNotificationChannel(
       canalId,
       _canalNome,
       description: _canalDescricao,
-      importance: Importance.high, // alta = aparece no topo da tela e faz som
+      importance: Importance.high,
     ));
     _iniciado = true;
 
-    // app aberto pelo toque numa notificação
-    // (caso em que o app estava FECHADO: o callback acima não é chamado,
-    // então perguntamos ao plugin se foi uma notificação que abriu o app).
+    // app estava fechado e foi aberto pelo toque na notificação. Nesse caso
+    // o callback de cima não é chamado, então pergunto pro plugin.
     final abertura = await _plugin.getNotificationAppLaunchDetails();
     final codigo = abertura?.notificationResponse?.payload;
     if ((abertura?.didNotificationLaunchApp ?? false) && codigo != null && codigo.isNotEmpty) {
@@ -79,33 +67,26 @@ abstract final class Notificacoes {
     }
   }
 
-  /// Pede a permissão de notificação (diálogo do sistema no Android 13+).
-  /// Até o Android 12 já é concedida. Devolve se ficou permitida.
+  /// Pede a permissão (só aparece o diálogo no Android 13+, antes disso já
+  /// vem liberada). Devolve se ficou permitido.
   static Future<bool> pedirPermissao() async {
     final android = _android;
-    if (android == null) return false; // não é Android
-    // Já permitido? Não incomoda o usuário com o diálogo.
+    if (android == null) return false;
     if (await android.areNotificationsEnabled() ?? false) return true;
     return await android.requestNotificationsPermission() ?? false;
   }
 
-  /// Diz se as notificações estão permitidas agora.
   static Future<bool> permitidas() async => await _android?.areNotificationsEnabled() ?? false;
 
-  /// Notificação de nível subindo numa favorita.
-  ///
-  /// Exemplo de resultado:
-  ///   título: "Porto Alegre: Alerta"
-  ///   texto:  "Subiu de Atenção para Alerta. Rio: Alerta · Chuva 24 h: 42,0 mm.
-  ///            Alerta indicativo; siga a Defesa Civil (199)."
+  /// Notificação de nível subindo numa favorita. Fica tipo:
+  /// "Porto Alegre: Alerta" / "Subiu de Atenção para Alerta. Rio: Alerta ·
+  /// Chuva 24 h: 42,0 mm. Alerta indicativo; siga a Defesa Civil (199)."
   static Future<void> avisarSubida(AvisoSubida aviso) async {
     await inicializar();
     final estacao = aviso.estacao;
     final medicao = estacao.medicao;
-    // Se o nível veio do rio, o rótulo mais alto é "Inundação"; se veio da
-    // chuva, é "Emergência".
+    // se o nível veio do rio, o mais alto se chama "Inundação"; da chuva, "Emergência"
     final rotulo = _rotulo(aviso.atual, rio: aviso.atual == medicao.alertaRio);
-    // Monta só as partes que têm dado (o `if` dentro da lista pula as outras).
     final partes = <String>[
       if (medicao.alertaRio != null) 'Rio: ${medicao.alertaRio!.rotuloRio}',
       if (medicao.chuva.mm24 != null) 'Chuva 24 h: ${_mm(medicao.chuva.mm24!)}',
@@ -116,11 +97,12 @@ abstract final class Notificacoes {
       id: _id(estacao.codigo),
       titulo: '${estacao.nome}: $rotulo',
       texto: '$antes${partes.join(' · ')}. Alerta indicativo; siga a Defesa Civil (199).',
-      codigo: estacao.codigo, // vai como payload: é o que abre o detalhe
+      codigo: estacao.codigo, // vai no payload, é o que abre o detalhe
     );
   }
 
-  /// Notificação de teste, para conferir canal e permissão.
+  /// Notificação de teste, pra conferir se o canal e a permissão estão ok.
+  /// Usada pelo botão da tela Sobre.
   static Future<void> enviarTeste() async {
     await inicializar();
     await _mostrar(
@@ -130,7 +112,6 @@ abstract final class Notificacoes {
     );
   }
 
-  /// Mostra de fato a notificação no Android.
   static Future<void> _mostrar({
     required int id,
     required String titulo,
@@ -138,7 +119,7 @@ abstract final class Notificacoes {
     String? codigo,
   }) =>
       _plugin.show(
-        id: id, // mesmo id = substitui a notificação anterior com esse id
+        id: id, // mesmo id substitui a notificação anterior
         title: titulo,
         body: texto,
         payload: codigo,
@@ -149,21 +130,18 @@ abstract final class Notificacoes {
             channelDescription: _canalDescricao,
             importance: Importance.high,
             priority: Priority.high,
-            // BigText = o texto longo aparece inteiro ao expandir a notificação
-            styleInformation: BigTextStyleInformation(texto),
+            styleInformation: BigTextStyleInformation(texto), // texto inteiro ao expandir
           ),
         ),
       );
 
-  /// Rótulo do nível: "Inundação" para rio, "Emergência" para chuva.
   static String _rotulo(NivelAlerta nivel, {required bool rio}) => rio ? nivel.rotuloRio : nivel.rotulo;
 
-  /// Formata milímetros no padrão brasileiro: 42.0 -> "42,0 mm".
+  /// 42.0 -> "42,0 mm"
   static String _mm(double valor) => '${valor.toStringAsFixed(1).replaceAll('.', ',')} mm';
 
-  /// Um id por estação: a notificação nova substitui a anterior da mesma.
-  /// Usa os dígitos do código ("DCRS-00042" -> 42 -> id 1042). Se não houver
-  /// dígitos, usa um número derivado do texto (hashCode).
+  /// Um id por estação, assim a notificação nova substitui a anterior da
+  /// mesma estação. Uso os números do código ("DCRS-00042" -> 1042).
   static int _id(String codigo) =>
       1000 + (int.tryParse(codigo.replaceAll(RegExp(r'\D'), '')) ?? codigo.hashCode.abs() % 100000);
 }
